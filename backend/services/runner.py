@@ -1,63 +1,127 @@
-"""单进程执行器，固定回归与普通工程隔离。"""
+"""仅对固定合成数据执行容器回归。"""
 
+import io
 import json
+import queue
 import subprocess
 import threading
+import time
 import zipfile
-import zlib
-from contextlib import closing
 
-from backend.db import db, update
-
-from .demo import IMAGE, regression
-from .inventory import inspect_zip
-
-slot = threading.Lock()
+from .demo import CHECK, IMAGE, sample
 
 
-def process(rid, data, mode, seconds):
-    """串行检查清单，业务未通过与程序异常分别记录。"""
-    demo = mode in ("v1", "v2")
-    with slot, closing(db()) as c:
+def cleanup(name):
+    """仅移除本任务标签对应容器，无法确认时保留阻断标记。"""
+    if not name:
+        return True
+    try:
+        ids = subprocess.check_output(
+            ["docker", "ps", "-aq", "--filter", "label=chengming=" + name],
+            stderr=subprocess.PIPE,
+            timeout=6,
+        ).split()
+        for cid in ids:
+            subprocess.run(
+                ["docker", "rm", "-f", cid.decode()], capture_output=True, check=True, timeout=8
+            )
+        return True
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def regression(mode, seconds, name, pulse):
+    """使用不可变镜像 ID，轮询停止请求和容器资源。"""
+    with zipfile.ZipFile(io.BytesIO(sample(mode))) as z:
+        fixture = z.read("fields.json")
+    image = (
+        subprocess.check_output(
+            ["docker", "image", "inspect", "--format", "{{.Id}}", IMAGE],
+            timeout=8,
+            stderr=subprocess.PIPE,
+        )
+        .decode()
+        .strip()
+    )
+    pulse("image", "镜像 " + image)
+    cmd = [
+        "docker",
+        "run",
+        "--name",
+        name,
+        "--label",
+        "chengming=" + name,
+        "--pull=never",
+        "--network=none",
+        "--read-only",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+        "--user=65534:65534",
+        "--memory=64m",
+        "--cpus=0.5",
+        "--pids-limit=16",
+        "-i",
+        image,
+        "python",
+        "-I",
+        "-c",
+        CHECK,
+    ]
+    done = threading.Event()
+    samples = queue.Queue()
+
+    def collect():
+        """独立采集 Docker 指标，避免阻塞停止请求和进程心跳。"""
+        while not done.wait(0.2):
+            try:
+                stats = subprocess.run(
+                    ["docker", "stats", "--no-stream", "--format", "{{json .}}", name],
+                    timeout=5,
+                    capture_output=True,
+                    text=True,
+                )
+                if stats.returncode == 0 and stats.stdout.strip():
+                    record = json.loads(stats.stdout)
+                    samples.put(
+                        json.dumps(
+                            {
+                                k: record.get(k)
+                                for k in (
+                                    "CPUPerc",
+                                    "MemUsage",
+                                    "MemPerc",
+                                    "NetIO",
+                                    "BlockIO",
+                                    "PIDs",
+                                )
+                            }
+                        )
+                    )
+            except (ValueError, OSError, subprocess.TimeoutExpired):
+                pass
+            if done.wait(0.8):
+                return
+
+    deadline = time.monotonic() + seconds
+    with subprocess.Popen(
+        cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+    ) as proc:
+        threading.Thread(target=collect, daemon=True).start()
         try:
-            with c:
-                update(c, rid, "inventory", "正在读取工程清单")
-            summary = inspect_zip(data)
-            summary["timeout"] = seconds if demo else None
-            summary["source"] = mode
-            with c:
-                c.execute("UPDATE runs SET summary=? WHERE id=?", (json.dumps(summary), rid))
-                update(c, rid, "profile", f"识别到 {summary['files']} 个文件")
-                update(
-                    c,
-                    rid,
-                    "check",
-                    f"固定回归 · {IMAGE}" if demo else "依赖基线检查，未执行上传代码",
-                )
-            checks = regression(data, seconds) if demo else None
-            with c:
-                c.execute("UPDATE runs SET checks=? WHERE id=?", (json.dumps(checks), rid))
-                update(c, rid, "report", "报告数据已冻结", "completed")
-        except (
-            ValueError,
-            zipfile.BadZipFile,
-            EOFError,
-            zlib.error,
-            NotImplementedError,
-        ) as exc:
-            message = str(exc) if type(exc) is ValueError else "ZIP 或结果格式无效"
-            with c:
-                update(c, rid, "failed", message, "failed")
-        except (OSError, subprocess.SubprocessError):
-            with c:
-                update(
-                    c,
-                    rid,
-                    "failed",
-                    "执行失败，请检查 Docker 服务、本地镜像及权限",
-                    "failed",
-                )
-        except Exception:
-            with c:
-                update(c, rid, "failed", "任务异常，未生成完整报告", "failed")
-            raise
+            while True:
+                try:
+                    out, _ = proc.communicate(fixture, timeout=0.4)
+                    if proc.returncode:
+                        raise OSError()
+                    return json.loads(out)
+                except subprocess.TimeoutExpired:
+                    fixture = None
+                    pulse()
+                    if time.monotonic() > deadline:
+                        raise TimeoutError()
+                    while not samples.empty():
+                        pulse("metric", samples.get_nowait())
+        finally:
+            done.set()
+            if proc.poll() is None:
+                proc.kill()

@@ -4,18 +4,19 @@ import json
 from html import escape
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import Response
 
+from .auth import current
 from .runs import detail
 
 router = APIRouter(tags=["报告中心"])
 
 
 @router.get("/api/v1/runs/{rid}/report")
-def report(rid: str, format: Literal["md", "html"] = "md"):
+def report(rid: str, format: Literal["md", "html"] = "md", user=Depends(current)):
     """按同一份任务快照生成两种格式，所有上传文本均作为数据处理。"""
-    row = detail(rid)
+    row = detail(rid, user)
     if row["status"] != "completed":
         raise HTTPException(409, "无完整报告")
     summary = row["summary"]

@@ -18,9 +18,15 @@ export function useRun(id: string) {
       run.value = await detail(id);
       error.value = "";
     } catch (e) {
+      run.value = undefined;
+      entries.value = [];
       error.value = String(e);
     }
-    if (alive && fallback.value && run.value?.status === "running")
+    if (
+      alive &&
+      fallback.value &&
+      ["running", "queued"].includes(run.value?.status ?? "")
+    )
       timer = window.setTimeout(sync, 3000);
   }
   /** 先读详情再订阅完整事件历史，自动重连时按事件号去重。 */
@@ -35,6 +41,10 @@ export function useRun(id: string) {
       if (item.id > (entries.value.at(-1)?.id ?? 0)) entries.value.push(item);
     };
     stream.addEventListener("done", () => {
+      stream.close();
+      void sync();
+    });
+    stream.addEventListener("revoked", () => {
       stream.close();
       void sync();
     });

@@ -1,5 +1,5 @@
-# 从任意目录启动项目。首次安装和重建由显式参数控制。
-param([switch]$Setup, [switch]$Build)
+﻿# 从任意目录启动项目。首次安装和重建由显式参数控制。
+param([switch]$Setup, [switch]$Build, [switch]$Check)
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path -Parent $PSScriptRoot)
 $python = '.\.venv\Scripts\python.exe'
@@ -22,5 +22,13 @@ if ($Setup -or $Build -or !(Test-Path 'frontend/dist/index.html')) {
     npm.cmd --prefix frontend run build
     Assert-ProjectStep
 }
-& $python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+# 仅用临时库验证 API 和独立执行器，不触碰个人账号。
+if ($Check) {
+    & $python -m tests.start_check
+    Assert-ProjectStep
+    return
+}
+& $python -m backend.accounts init
+Assert-ProjectStep
+& $python -m backend.launch
 Assert-ProjectStep

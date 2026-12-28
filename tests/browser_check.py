@@ -1,5 +1,6 @@
 """使用临时数据库和本机 Edge 验证前端主流程。"""
 
+import secrets
 import socket
 import tempfile
 import threading
@@ -11,10 +12,12 @@ from playwright.sync_api import expect, sync_playwright
 
 from backend import db as database
 from backend import main as app
+from backend.api.auth import create_user
 from backend.services.demo import sample
+from backend.worker import once
 
 
-def verify(url):
+def verify(url, password):
     """从首次体验进入工作台，检查报告、配置、上传和回归。"""
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="msedge", headless=True)
@@ -22,12 +25,23 @@ def verify(url):
         errors = []
         page.on("pageerror", lambda exc: errors.append(str(exc)))
         page.goto(url)
+        page.locator("#username").fill("test")
+        page.locator("#password").fill(password)
+        page.locator("#login").click()
+        page.get_by_text("项目管理", exact=True).first.click()
+        page.get_by_placeholder("新项目名称").fill("测试项目")
+        page.get_by_text("创建项目").click()
+        expect(page.locator("select").first).to_contain_text("测试项目")
+        page.get_by_text("项目概览", exact=True).first.click()
         page.locator("#sample").click()
-        expect(page.locator(".rule")).to_have_count(10)
+        expect(page.locator("#facts .rule")).to_have_count(10)
+        expect(page.get_by_text("资源监控", exact=True)).to_be_visible()
+        expect(page.get_by_text("运行时镜像匹配", exact=True)).to_be_visible()
+        expect(page.get_by_text("Worker · 任务末次采样")).to_be_visible()
         page.get_by_text("只看待复核").click()
-        expect(page.locator(".rule")).to_have_count(4)
+        expect(page.locator("#facts .rule")).to_have_count(4)
         page.get_by_text("预览报告").click()
-        expect(page.locator(".rule")).to_have_count(10)
+        expect(page.locator("#facts .rule")).to_have_count(10)
         page.get_by_text("报告中心", exact=True).first.click()
         expect(page.locator("#list tr")).to_have_count(1)
         page.get_by_text("环境配置", exact=True).first.click()
@@ -80,7 +94,22 @@ if __name__ == "__main__":
                 if server.started:
                     break
                 time.sleep(0.05)
-            verify(f"http://127.0.0.1:{sock.getsockname()[1]}")
+            password = secrets.token_urlsafe()
+            create_user("test", password, "admin")
+            done = threading.Event()
+
+            def consume():
+                """浏览器测试使用隔离队列。"""
+                while not done.wait(0.1):
+                    once()
+
+            consumer = threading.Thread(target=consume, daemon=True)
+            consumer.start()
+            try:
+                verify(f"http://127.0.0.1:{sock.getsockname()[1]}", password)
+            finally:
+                done.set()
+                consumer.join(40)
         finally:
             server.should_exit = True
             thread.join(10)

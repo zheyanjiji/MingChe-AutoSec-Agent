@@ -2,8 +2,24 @@
 import { ref } from "vue";
 import { useRouter } from "vue-router";
 import { UploadCloud, X } from "lucide-vue-next";
-import { create } from "../api/client";
+import { request, type Project, create } from "../api/client";
 import type { Mode } from "../api/types";
+import { onMounted } from "vue";
+const project = ref(""),
+  keep = ref(false),
+  projects = ref<Project[]>([]);
+const key = crypto.randomUUID();
+/** 只提供当前账号可写的项目。 */
+onMounted(async () => {
+  try {
+    projects.value = (await request<Project[]>("/projects")).filter(
+      (p) => p.role !== "developer",
+    );
+    project.value = projects.value[0]?.id ?? "";
+  } catch (e) {
+    error.value = String(e);
+  }
+});
 const emit = defineEmits(["close"]);
 const router = useRouter(),
   mode = ref<Mode>("zip"),
@@ -31,7 +47,14 @@ async function submit() {
       (!file.value || file.value.size > 20 * 1024 * 1024)
     )
       throw Error("请选择 20 MiB 以内的 ZIP");
-    const result = await create(mode.value, name.value, file.value);
+    const result = await create(
+      mode.value,
+      name.value,
+      file.value,
+      project.value,
+      keep.value,
+      key,
+    );
     await router.push("/runs/" + result.id);
   } catch (e) {
     error.value = String(e);
@@ -68,6 +91,11 @@ async function submit() {
           {{ label }}
         </button>
       </div>
+      <select v-model="project" required>
+        <option v-for="p in projects" :key="p.id" :value="p.id">
+          {{ p.name }}
+        </option>
+      </select>
       <div v-show="mode === 'zip'">
         <label class="drop"
           ><UploadCloud />选择源码压缩包 · 最大 20 MiB<input
@@ -82,7 +110,11 @@ async function submit() {
           maxlength="100"
           :required="mode === 'zip'"
         />
-        <p>仅解析依赖声明，不安装依赖，不执行上传代码。</p>
+        <p>
+          默认仅存清单，不执行上传代码。勾选后在本机持久保存原包用于版本核对。
+        </p>
+        <label><input type="checkbox" v-model="keep" /> 保留源码包</label>
+        <p></p>
       </div>
       <p v-if="mode === 'multi'">
         使用内置 Python、Node.js、Java、Go 和 Rust 清单，无需 Docker。

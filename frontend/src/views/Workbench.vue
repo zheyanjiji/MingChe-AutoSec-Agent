@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import ResourceMonitor from "../components/ResourceMonitor.vue";
 import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
 import { ArrowLeft, Download, Printer } from "lucide-vue-next";
-import { base, labels } from "../api/client";
+import { base, labels, request } from "../api/client";
 import { useRun } from "../composables/useRun";
 defineProps<{ report?: boolean }>();
 const id = String(useRoute().params.id);
@@ -16,6 +17,14 @@ const rules = computed(
 /** 调用系统打印对话框，允许另存 PDF。 */
 function printReport() {
   window.print();
+}
+/** 等待后端确认终态再显示已停止。 */
+async function stop() {
+  try {
+    await request("/runs/" + id + "/stop", { method: "POST" });
+  } catch (e) {
+    error.value = String(e);
+  }
 }
 </script>
 <template>
@@ -35,7 +44,12 @@ function printReport() {
         >
       </div>
       <div class="tools">
-        <span id="state" :class="['tag', run.status]">{{
+        <button
+          v-if="run.can_stop && ['queued', 'running'].includes(run.status)"
+          @click="stop"
+        >
+          停止任务</button
+        ><span id="state" :class="['tag', run.status]">{{
           labels[run.status]
         }}</span>
         <template v-if="run.status === 'completed'"
@@ -68,14 +82,24 @@ function printReport() {
         <span
           v-for="(stage, i) in stages"
           :key="stage"
-          :class="{ cyan: entries[i] && entries[i].stage !== 'failed' }"
+          :class="{
+            cyan: entries.some(
+              (e) =>
+                e.stage ===
+                ['queued', 'inventory', 'profile', 'check', 'report'][i],
+            ),
+          }"
           >0{{ i + 1 }}　{{ stage }}</span
         >
       </div>
       <div id="log">
-        <div v-for="entry in entries" :key="entry.id">
-          <time>{{ entry.at }}</time
-          >　{{ entry.message }}
+        <div
+          v-for="entry in entries.filter(
+            (e) => !['metric', 'worker'].includes(e.stage),
+          )"
+          :key="entry.id"
+        >
+          <time>{{ entry.at }}</time>　{{ entry.message }}
         </div>
       </div>
       <small v-if="fallback">连接中断，已切换到任务轮询</small>
@@ -86,10 +110,33 @@ function printReport() {
     >
       {{ run.message }}
     </p>
+    <ResourceMonitor v-if="!report" :entries="entries" />
+    <section class="panel" v-if="summary?.matches?.length">
+      <h2>运行时镜像匹配</h2>
+      <small
+        >按配置的版本和本地镜像 ID
+        匹配，仅展示候选环境，不执行上传的工程。</small
+      >
+      <div class="rule" v-for="m in summary.matches" :key="m.path">
+        <b>{{ m.language }}</b>
+        <div>
+          {{ m.path }}<small>{{ m.rule }}</small>
+        </div>
+        <div>
+          {{ m.status }} · {{ m.image ?? "—" }}<small>{{ m.image_id }}</small>
+        </div>
+      </div>
+    </section>
     <div v-if="summary" id="facts">
       <section class="panel">
         <div class="row">
-          <h2>清单与环境</h2>
+          <div>
+            <h2>清单与环境</h2>
+            <small
+              >版本 {{ run.revision_id }} ·
+              {{ run.kept ? "已保留源码" : "仅清单" }}</small
+            ><small v-if="run.commit_id">Git {{ run.commit_id }}</small>
+          </div>
           <small>{{ summary.files }} 个文件</small>
         </div>
         <p>仅核对声明与配套文件，未执行上传代码。待复核项不代表已确认漏洞。</p>
@@ -138,8 +185,7 @@ function printReport() {
             r.ok ? "已记录" : "待复核"
           }}</span>
           <div>
-            <b>{{ r.title }}</b
-            ><small>{{ r.path }}</small>
+            <b>{{ r.title }}</b><small>{{ r.path }}</small>
           </div>
           <div>
             {{ r.evidence }}<small v-if="!r.ok">{{ r.advice }}</small>

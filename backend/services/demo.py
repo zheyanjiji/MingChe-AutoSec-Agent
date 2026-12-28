@@ -2,7 +2,6 @@
 
 import io
 import json
-import subprocess
 import zipfile
 
 IMAGE = "python:3.12-alpine"
@@ -45,33 +44,3 @@ def multi_stack():
         for path, body in files.items():
             archive.writestr(zipfile.ZipInfo(path), body)
     return buffer.getvalue()
-
-
-def regression(data, seconds=30):
-    """在断网容器中验证样例的两条字段约束。"""
-    with zipfile.ZipFile(io.BytesIO(data)) as z:
-        fixture = z.read("fields.json")
-    cmd = [
-        "docker",
-        "run",
-        "--rm",
-        "--pull=never",
-        "--network=none",
-        "--read-only",
-        "--cap-drop=ALL",
-        "--security-opt=no-new-privileges",
-        "--user=65534:65534",
-        "--memory=64m",
-        "--cpus=0.5",
-        "--pids-limit=16",
-        "-i",
-        IMAGE,
-        "python",
-        "-I",
-        "-c",
-        CHECK,
-    ]
-    result = subprocess.run(
-        cmd, input=fixture, capture_output=True, check=True, timeout=seconds
-    )
-    return json.loads(result.stdout)

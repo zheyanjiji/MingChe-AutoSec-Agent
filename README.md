@@ -1,10 +1,10 @@
 # 澄明 · 自动化安全评估系统
 
-**v0.3 前端及接口功能实现**　Vue 3 + TypeScript · FastAPI · SQLite · SSE
+**v0.5 开发版 · 项目权限与独立执行器**　Vue 3 + TypeScript · FastAPI · SQLite · SSE
 
-用于学习多技术栈工程接入、依赖管理检查、实时任务和报告导出。默认在本机单用户环境运行。无需模型密钥，ZIP 和多栈示例无需 Docker。仅内置合成字段回归使用 Docker。未实现 LangGraph、通用漏洞扫描、攻击推演或多用户权限管理，请勿对公网开放。
+用于学习多技术栈工程接入、依赖管理检查、实时任务和报告导出。默认在本机运行，支持多个本地账号。无需模型密钥，ZIP 和多栈示例无需 Docker。仅内置合成字段回归使用 Docker。未实现 LangGraph、通用漏洞扫描或攻击推演，请勿对公网开放。
 
-[版本记录与升级说明](docs/版本记录.md) · [v0.3 接口与模块](docs/项目文档/11-v0.3前端及接口功能实现.md) · [验收进度](docs/项目文档/09-测试与验收.md)
+[版本记录与升级说明](docs/版本记录.md) · [v0.4–v0.5 开发与升级](docs/项目文档/12-项目权限与独立执行器.md) · [验收进度](docs/项目文档/09-测试与验收.md)
 
 ## 克隆后的第一次启动
 
@@ -14,6 +14,8 @@
 .\scripts\start.ps1 -Setup
 ```
 
+第一次运行交互创建管理员，口令为 10–256 个字符，输入时不回显。升级前请先停止旧服务并备份数据库。当前已有构建物时可直接执行 `.\scripts\start.ps1`。
+
 之后用 `.\scripts\start.ps1` 启动。如已修改前端，追加 `-Build`。若本机不运行 PowerShell 脚本，可直接按以下步骤执行。以下命令也适用于 macOS 和 Linux。
 
 ```sh
@@ -21,15 +23,20 @@ uv venv --python 3.12
 uv pip install -r requirements.txt
 npm --prefix frontend ci
 npm --prefix frontend run build
-uv run --no-project --offline python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+uv run --no-project --offline python -m backend.accounts init
+uv run --no-project --offline python -m backend.launch
 ```
 
-打开 [工作台](http://127.0.0.1:8000/) 和 [交互式接口文档](http://127.0.0.1:8000/docs)。按 Ctrl+C 停止。首次安装需能访问依赖仓库。请保持单进程运行。
+打开 [工作台](http://127.0.0.1:8000/) 和 [交互式接口文档](http://127.0.0.1:8000/docs)。按 Ctrl+C 停止。首次安装需能访问依赖仓库。启动器会同时启动 API 和独立 Worker。
 
 1. 点击「运行多栈示例」，或在「新建评估」选择「多栈示例」。预期显示五种技术栈、十条检查、四项待复核。
 2. 在工作台勾选「只看待复核」，查看依据文件与建议。预览报告，下载 Markdown、HTML，或在打印窗口保存 PDF。
 3. 回到概览，上传自己的 ZIP。系统在内存中解析清单，不执行上传的源码。缺少约束或配套文件只是复核提示，不等同于确认漏洞。
 4. 可选体验「回归基线」「修订版」。需要 Docker Linux 容器服务并预先准备 `python:3.12-alpine` 镜像。未安装时可跳过。
+
+## 镜像与运行监控
+
+本轮新增 psutil 和 packaging，旧环境先执行 `.\scripts\start.ps1 -Setup`。镜像匹配、指标口径与真实故障演练命令见[运行与恢复记录](docs/项目文档/12-项目权限与独立执行器.md)。
 
 ## 开发与测试
 
@@ -50,7 +57,7 @@ $env:TEST_DOCKER='1'
 
 ## Git 复用
 
-当前代码标签为 `v0.3`（提交 `e78af1e`）。如收到离线包，可在包所在目录执行以下命令。不需要配置远端仓库。
+上一个发布标签为 `v0.3`（提交 `e78af1e`）。如收到离线包，可在包所在目录执行以下命令。不需要配置远端仓库。
 
 ```sh
 git clone Chengming-v0.3.bundle Chengming
@@ -58,7 +65,7 @@ cd Chengming
 git describe --tags --always
 ```
 
-进入项目后按照上方首次启动步骤安装。Git 用于分发平台源码，当前评估入口支持 ZIP 和内置样例。
+进入项目后按照上方首次启动步骤安装。Git 用于分发平台源码，开发版支持 ZIP、白名单 HTTPS Git 和内置样例。
 
 版本库保留源码、中文注释、测试、脚本、文档、Python 依赖清单和 npm 锁文件。不要提交 .venv、node_modules、dist、数据库、上传包、凭据和缓存。静态资源由克隆者构建。仓库没有附带个人账号或模型密钥。
 

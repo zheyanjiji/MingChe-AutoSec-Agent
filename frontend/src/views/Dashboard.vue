@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { account } from "../api/client";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import {
   Plus,
@@ -34,7 +35,7 @@ async function refresh() {
   } catch (e) {
     error.value = String(e);
   }
-  if (alive && rows.value.some((r) => r.status === "running"))
+  if (alive && rows.value.some((r) => ["running", "queued"].includes(r.status)))
     timer = window.setTimeout(refresh, 3000);
 }
 /** 首次体验可直接运行，无需安装 Docker。 */
@@ -103,7 +104,12 @@ const metrics = computed(
     </div>
     <div class="tools">
       <button @click="refresh"><RefreshCw :size="15" />刷新</button
-      ><button class="primary" id="new" @click="show = true">
+      ><button
+        v-if="account?.role !== 'developer'"
+        class="primary"
+        id="new"
+        @click="show = true"
+      >
         <Plus :size="16" />新建评估
       </button>
     </div>
@@ -118,8 +124,7 @@ const metrics = computed(
         :class="color"
       >
         <div class="row">
-          <span>{{ title }}</span
-          ><component :is="icon" :size="19" />
+          <span>{{ title }}</span><component :is="icon" :size="19" />
         </div>
         <strong>{{ n }}</strong>
       </div>
@@ -130,7 +135,13 @@ const metrics = computed(
         <h2>从一个多技术栈工程开始</h2>
         <p>查看五种技术栈的清单、配套文件与复核建议。无需 Docker。</p>
       </div>
-      <button id="sample" class="primary" :disabled="busy" @click="example">
+      <button
+        id="sample"
+        v-if="account?.role !== 'developer'"
+        class="primary"
+        :disabled="busy"
+        @click="example"
+      >
         运行多栈示例
       </button>
     </section>
@@ -168,7 +179,7 @@ const metrics = computed(
         <tbody id="list">
           <tr v-for="r in visible" :key="r.id">
             <td>
-              <b>{{ r.name }}</b
+              <small>{{ r.project }}</small><b>{{ r.name }}</b
               ><small>{{ r.files }} 个文件</small>
             </td>
             <td>{{ r.stacks.join(" / ") || "—" }}</td>

@@ -34,12 +34,20 @@ def assess(manifests, paths):
         )
         label, candidates = EVIDENCE[path.name]
         found = [name for name in candidates if path.parent / name in paths]
+        shared = [
+            str(parent / name)
+            for parent in path.parent.parents
+            for name in candidates
+            if parent / name in paths
+        ]
+        if not found and shared:
+            label += "（共享配置待确认）"
         results.append(
             dict(
                 path=str(path),
                 title=label,
                 ok=bool(found),
-                evidence=", ".join(found) or "同目录未见 " + " / ".join(candidates),
+                evidence=", ".join(found or shared) or "同目录未见 " + " / ".join(candidates),
                 advice="核对共享工作区或构建流程中的" + label,
             )
         )

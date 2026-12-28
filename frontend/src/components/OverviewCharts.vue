@@ -13,7 +13,9 @@ const stacks = computed(() => {
 const ratio = computed(() => {
   const n = props.rows.length || 1;
   const ok = props.rows.filter((r) => r.status === "completed").length;
-  const running = props.rows.filter((r) => r.status === "running").length;
+  const running = props.rows.filter((r) =>
+    ["running", "queued"].includes(r.status),
+  ).length;
   return {
     ok,
     running,
@@ -40,15 +42,14 @@ const ratio = computed(() => {
           }"
         >
           <div>
-            <strong>{{ rows.length }}</strong
-            >任务总数
+            <strong>{{ rows.length }}</strong>任务总数
           </div>
         </div>
         <div>
           <p class="green">●　已完成　{{ ratio.ok }}</p>
-          <p class="blue">●　进行中　{{ ratio.running }}</p>
+          <p class="blue">●　排队或进行中　{{ ratio.running }}</p>
           <p class="red">
-            ●　执行失败　{{ rows.length - ratio.ok - ratio.running }}
+            ●　失败或停止　{{ rows.length - ratio.ok - ratio.running }}
           </p>
         </div>
       </div>

@@ -1,3 +1,4 @@
+import Projects from "./views/Projects.vue";
 import { createApp } from "vue";
 import { createRouter, createWebHashHistory } from "vue-router";
 import App from "./App.vue";
@@ -10,6 +11,7 @@ import "./style.css";
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
+    { path: "/projects", component: Projects },
     { path: "/", component: Dashboard },
     { path: "/reports", component: Dashboard, props: { reports: true } },
     { path: "/runs/:id", component: Workbench },

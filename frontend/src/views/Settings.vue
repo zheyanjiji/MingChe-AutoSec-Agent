@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { account } from "../api/client";
 import { onMounted, ref } from "vue";
 import { settings, save } from "../api/client";
 import type { Settings } from "../api/types";
@@ -24,7 +25,7 @@ onMounted(() => load());
 <template>
   <div class="head">
     <h1>环境配置</h1>
-    <small>本地工作区 · 单进程运行</small>
+    <small>本地工作区 · API + 独立 Worker</small>
   </div>
   <div v-if="config" class="split">
     <form class="panel" @submit.prevent="load(true)">
@@ -40,10 +41,15 @@ onMounted(() => load());
           v-model.number="config.timeout"
       /></label>
       <p>范围 5 – 120 秒，仅对新建的内置回归生效。</p>
-      <button class="primary">保存配置</button>
+      <button v-if="account?.role === 'admin'" class="primary">保存配置</button>
     </form>
     <section class="panel">
       <h2>运行边界</h2>
+      <div v-for="(items, lang) in config.runtimes" :key="lang">
+        <small v-for="(tag, version) in items" :key="version"
+          >{{ lang }} {{ version }} · {{ tag }}</small
+        >
+      </div>
       <p>ZIP 上传上限　{{ config.limit / 1048576 }} MiB</p>
       <p>网络隔离　断网 · 只读根目录</p>
       <p>容器资源　0.5 CPU · 64 MiB · 16 进程</p>

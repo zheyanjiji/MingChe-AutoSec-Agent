@@ -1,5 +1,6 @@
 import io
 import os
+import secrets
 import tempfile
 import unittest
 import zipfile
@@ -10,6 +11,8 @@ from fastapi.testclient import TestClient
 
 from backend import db as database
 from backend import main as app
+from backend import worker
+from backend.api.auth import create_user
 from backend.services.inventory import inspect_zip
 
 
@@ -31,6 +34,14 @@ class Tests(unittest.TestCase):
         db.start()
         self.addCleanup(db.stop)
         self.client = self.enterContext(TestClient(app.app, base_url="http://localhost"))
+        self.pw = secrets.token_urlsafe()
+        self.uid = create_user("test", self.pw, "admin")
+        res = self.client.post(
+            "/api/v1/sessions",
+            headers={"X-Workbench": "local"},
+            json={"name": "test", "password": self.pw},
+        )
+        self.client.headers["x-csrf-token"] = res.json()["csrf"]
         self.url = "/api/v1/runs"
 
     def create(self, data=b"", mode="zip"):
@@ -42,6 +53,7 @@ class Tests(unittest.TestCase):
             headers={"X-Workbench": "local"},
         )
         self.assertEqual(res.status_code, 202, res.text)
+        worker.once()
         return self.url + "/" + res.json()["id"]
 
     def test_inventory(self):
@@ -53,7 +65,7 @@ class Tests(unittest.TestCase):
                 "入口.py": "raise Exception()",
             }
         )
-        with patch("backend.services.runner.regression", side_effect=AssertionError):
+        with patch("backend.worker.regression", side_effect=AssertionError):
             path = self.create(data)
         row = self.client.get(path).json()
         self.assertIsNone(row["checks"])
@@ -92,16 +104,21 @@ class Tests(unittest.TestCase):
 
     def test_docker_failure(self):
         """容器异常不能记成检查通过。"""
-        with patch("backend.services.runner.regression", side_effect=OSError):
+        with patch("backend.worker.regression", side_effect=OSError):
             row = self.client.get(self.create(mode="v1")).json()
             self.assertEqual(row["status"], "failed")
             self.assertIsNone(row["checks"])
 
     def test_api(self):
         """检查接口版本和请求边界。"""
-        self.assertEqual(self.client.get("/openapi.json").json()["info"]["version"], "0.3.0")
+        self.assertEqual(self.client.get("/openapi.json").json()["info"]["version"], "0.5.0")
         self.assertEqual(self.client.get(self.url + "/missing").status_code, 404)
-        self.assertEqual(self.client.post(self.url + "?mode=v1").status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                self.url + "?mode=v1", headers={"x-csrf-token": "bad"}
+            ).status_code,
+            403,
+        )
 
     @unittest.skipUnless(os.getenv("TEST_DOCKER"), "optional Docker integration")
     def test_docker(self):
@@ -114,7 +131,7 @@ class Tests(unittest.TestCase):
 
     def test_multi(self):
         """核对五类清单与四条待复核记录。"""
-        with patch("backend.services.runner.regression", side_effect=AssertionError):
+        with patch("backend.worker.regression", side_effect=AssertionError):
             path = self.create(mode="multi")
         row = self.client.get(path).json()
         self.assertEqual(len(row["summary"]["policy"]), 10)
@@ -132,7 +149,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             self.client.put(url, json={"timeout": 0}, headers=headers).status_code, 422
         )
-        self.assertEqual(self.client.put(url, json={"timeout": 15}).status_code, 403)
+        self.assertEqual(
+            self.client.put(
+                url, json={"timeout": 15}, headers={"x-csrf-token": "bad"}
+            ).status_code,
+            403,
+        )
         self.client.put(url, json={"timeout": 15}, headers=headers)
         self.assertEqual(self.client.get(url).json()["timeout"], 15)
 
@@ -140,3 +162,168 @@ class Tests(unittest.TestCase):
         """导出文件中不得把路径解释为页面标签。"""
         path = self.create(archive({"<b>/go.mod": "module example.org/a"}))
         self.assertIn("&lt;b&gt;", self.client.get(path + "/report?format=html").text)
+
+    def test_queue(self):
+        """重复请求及取消不会产生重复任务。"""
+        h = {"Idempotency-Key": "test"}
+        rid = self.client.post(self.url + "?mode=multi", headers=h).json()["id"]
+        self.assertEqual(
+            self.client.post(self.url + "?mode=multi", headers=h).json()["id"], rid
+        )
+        self.assertEqual(self.client.post(self.url + "?mode=v1", headers=h).status_code, 409)
+        path = self.url + "/" + rid
+        for _ in range(2):
+            self.assertEqual(self.client.post(path + "/stop").json()["status"], "stopped")
+        self.assertFalse(worker.once())
+
+    def test_isolation(self):
+        """双账号核对项目授权、撤权、会话失效与下载。"""
+        create_user("dev", self.pw, "developer")
+        path = self.create(mode="multi")
+        member = "/api/v1/projects/" + self.uid + "/members/dev"
+        with TestClient(app.app, base_url="http://localhost") as other:
+            self.assertEqual(other.get(path).status_code, 401)
+            other.headers["x-csrf-token"] = other.post(
+                "/api/v1/sessions",
+                headers={"X-Workbench": "local"},
+                json={"name": "dev", "password": self.pw},
+            ).json()["csrf"]
+            for suffix in ("", "/events", "/report"):
+                self.assertEqual(other.get(path + suffix).status_code, 404)
+            self.client.put(member, json={"role": "developer"})
+            self.assertEqual(other.get(path).status_code, 200)
+            self.assertEqual(other.post(path + "/stop").status_code, 403)
+            self.client.put(member, json={"role": "remove"})
+            self.assertEqual(other.get(path).status_code, 404)
+            other.delete("/api/v1/sessions/current")
+            self.assertEqual(other.get("/api/v1/me").status_code, 401)
+
+    def test_versions(self):
+        """制品去重、跨项目拒绝、同版本再次运行。"""
+        url = "/api/v1/projects"
+        vid_path = url + "/" + self.uid + "/revisions"
+        data = archive({"app.py": ""})
+        for _ in range(2):
+            vid = self.client.post(vid_path + "?keep=true", content=data).json()["id"]
+        with database.transaction() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0], 1)
+        pid = self.client.post(url, json={"name": "second"}).json()["id"]
+        for project, status in ((pid, 404), (self.uid, 202)):
+            res = self.client.post(
+                url + "/" + project + "/runs",
+                headers={"Idempotency-Key": "x"},
+                json={"revision_id": vid},
+            )
+            self.assertEqual(res.status_code, status)
+        self.assertTrue(worker.claim())
+        self.assertFalse(worker.claim())
+        database.migrate()
+        with database.transaction(True) as c:
+            c.execute("UPDATE runs SET lease=0")
+        self.assertFalse(worker.once())
+        self.assertEqual(self.client.get(self.url).json()[0]["status"], "failed")
+
+    def test_stop_active(self):
+        """模拟容器运行中收到停止请求，验证回收先于终态。"""
+        rid = self.client.post(self.url + "?mode=v1").json()["id"]
+
+        def interrupt(mode, seconds, name, pulse):
+            """执行器心跳检查停止意图。"""
+            self.client.post(self.url + "/" + rid + "/stop")
+            pulse()
+
+        with (
+            patch("backend.worker.regression", side_effect=interrupt),
+            patch("backend.worker.cleanup", return_value=True) as clean,
+        ):
+            worker.once()
+            clean.assert_called_once()
+        self.assertEqual(self.client.get(self.url + "/" + rid).json()["status"], "stopped")
+
+    def test_runtimes(self):
+        """五栈约束、缺镜像、未知约束和监控接口。"""
+        from backend.services.runtimes import DEFAULT, match
+
+        rows = [
+            dict(path=k, language=k, runtime=v)
+            for k, v in zip(DEFAULT, [">=3.10,<3.13", "^22.0.0", "21", "1.21", "1.78"])
+        ]
+        images = {
+            tag: "sha256:fixture" for choices in DEFAULT.values() for tag in choices.values()
+        }
+        self.assertTrue(all(r.get("image_id") for r in match(rows, DEFAULT, images)))
+        self.assertEqual(match(rows, DEFAULT, {})[0]["status"], "本地缺少镜像")
+        self.assertEqual(match(rows, DEFAULT, None)[0]["status"], "Docker 不可用")
+        rows[0]["runtime"] = ">=3.13"
+        self.assertNotIn("image", match(rows, DEFAULT, images)[0])
+        self.assertGreater(self.client.get("/api/v1/resources").json()["api"]["rss"], 0)
+
+    @unittest.skipUnless(os.getenv("TEST_RECOVERY"), "真实 Docker 故障演练")
+    def test_recovery(self):
+        """仅在测试子进程延长合成检查，真实执行、终止并等待租约自然过期。"""
+        import json
+        import subprocess
+        import sys
+        import time
+
+        from backend.services.runner import cleanup
+
+        for kind in ("stop", "timeout", "crash"):
+            seconds = 8 if kind == "timeout" else 100
+            self.client.put("/api/v1/settings", json={"timeout": seconds})
+            rid = self.client.post(self.url + "?mode=v1").json()["id"]
+            path = self.url + "/" + rid
+            code = "from backend.services import runner;from backend import worker;runner.CHECK='import time;time.sleep(90);'+runner.CHECK;worker.once()"
+            proc = subprocess.Popen(
+                [sys.executable, "-c", code],
+                env=dict(os.environ, CHENGMING_DB=str(database.DB)),
+            )
+            name = None
+            try:
+                for _ in range(100):
+                    with database.transaction() as c:
+                        name = c.execute(
+                            "SELECT container FROM runs WHERE id=?", (rid,)
+                        ).fetchone()[0]
+                        sample = c.execute(
+                            "SELECT message FROM events WHERE run_id=? AND stage='metric'",
+                            (rid,),
+                        ).fetchone()
+                    if sample or proc.poll() is not None:
+                        break
+                    time.sleep(0.2)
+                self.assertTrue(sample, kind)
+                self.assertIn("%", json.loads(sample[0])["CPUPerc"])
+                start = time.monotonic()
+                if kind == "stop":
+                    self.client.post(path + "/stop").raise_for_status()
+                if kind == "crash":
+                    proc.kill()
+                    proc.wait(5)
+                    database.migrate()
+                    self.assertFalse(worker.once())
+                    for _ in range(100):
+                        time.sleep(0.5)
+                        worker.once()
+                        if self.client.get(path).json()["status"] == "failed":
+                            break
+                proc.wait(20)
+                row = self.client.get(path).json()
+                self.assertEqual(row["status"], "stopped" if kind == "stop" else "failed")
+                if kind == "timeout":
+                    self.assertIn("超时", row["message"])
+                self.assertEqual(row["cleanup"], 0)
+                self.assertFalse(
+                    subprocess.check_output(
+                        ["docker", "ps", "-aq", "--filter", "label=chengming=" + name]
+                    ).strip()
+                )
+                print(kind, round(time.monotonic() - start, 2), sample[0], flush=True)
+            finally:
+                if proc.poll() is None:
+                    proc.kill()
+                    proc.wait()
+                cleanup(name)
+        self.assertEqual(
+            self.client.get(self.create(mode="multi")).json()["status"], "completed"
+        )
