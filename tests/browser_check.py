@@ -74,6 +74,30 @@ def verify(url, password):
             expect(page.locator("#facts")).to_contain_text(
                 "T01 仅含允许字段 · " + outcome, timeout=35000
             )
+            if version == "v1":
+                page.get_by_text("导入审计 JSON", exact=True).click()
+                page.get_by_text("预检", exact=True).click()
+                expect(page.locator(".audit")).to_contain_text("预检通过")
+                page.get_by_text("导入有效记录", exact=True).click()
+                page.get_by_placeholder("复核理由").fill("需要核对字段")
+                page.get_by_label("复核结论").select_option("disputed")
+                page.get_by_text("提交复核", exact=True).click()
+                expect(page.locator(".audit")).to_contain_text("复核版本 1")
+                page.get_by_text("生成单行修订补丁").click()
+                page.get_by_placeholder("填写修订后的完整一行").fill('["display_name"]')
+                page.get_by_text("生成并校验 Diff").click()
+                expect(page.locator(".audit")).to_contain_text("副本可应用")
+                page.get_by_placeholder("采纳或退回理由").fill("固定检查通过")
+                page.get_by_text("登记采纳").click()
+                expect(page.locator(".audit")).to_contain_text("已采纳")
+                page.get_by_text("保存复核快照").click()
+                with page.expect_download() as snap:
+                    page.get_by_text("下载 MD", exact=True).click()
+                assert "固定检查通过" in snap.value.path().read_text(encoding="utf8")
+            else:
+                page.get_by_label("复测基线").select_option(index=1)
+                page.get_by_text("确认绑定", exact=False).click()
+                expect(page.get_by_text("恢复通过", exact=True)).to_be_visible()
         page.reload()
         expect(page.locator("#title")).to_contain_text("v2")
         page.get_by_text("返回项目概览").click()

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AuditPanel from "../components/AuditPanel.vue";
+import ComparisonPanel from "../components/ComparisonPanel.vue";
 import ResourceMonitor from "../components/ResourceMonitor.vue";
 import { computed, ref } from "vue";
 import { useRoute } from "vue-router";
@@ -140,6 +142,10 @@ async function stop() {
       <small v-if="summary.skipped">{{ summary.skipped }}</small>
       <p v-for="(note, key) in summary.workflow.notes" :key="key">{{ note }}</p>
     </section>
+    <template v-if="summary && run.status === 'completed'">
+      <ComparisonPanel :run="run" :report="report" />
+      <AuditPanel :run="run" :report="report" />
+    </template>
     <div v-if="summary" id="facts">
       <section class="panel">
         <div class="row">

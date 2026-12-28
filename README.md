@@ -1,10 +1,25 @@
 # 澄明 · 自动化安全评估系统
 
-**v0.5 开发版 · 项目权限与独立执行器**　Vue 3 + TypeScript · FastAPI · SQLite · SSE
+**v0.8.0 开发版 · 审计复核与整改复测**　Vue 3 + TypeScript · FastAPI · SQLite · SSE
 
-用于学习多技术栈工程接入、依赖管理检查、实时任务和报告导出。默认在本机运行，支持多个本地账号。无需模型密钥，ZIP 和多栈示例无需 Docker。仅内置合成字段回归使用 Docker。未实现 LangGraph、通用漏洞扫描或攻击推演，请勿对公网开放。
+用于学习多技术栈工程接入、依赖管理检查、实时任务和报告导出。默认在本机运行，支持多个本地账号。无需模型密钥，ZIP 和多栈示例无需 Docker。仅内置合成字段回归使用 Docker。未实现通用漏洞扫描或攻击推演，请勿对公网开放。
+
+## 升级与快速验证
+
+停止旧服务，备份 .local/runs.db 和关联产物后运行 `.\scripts\start.ps1 -Setup`，启动时自动迁移数据库。已完成安装与构建时可直接运行 `.\scripts\start.ps1`。
+
+- 内置演示需要 Git 和 Docker。用所有人或审计员创建回归基线，完成后导入工作台的审计 JSON 模板。定位后输入 `["display_name"]`，生成并校验 Diff、登记采纳、保存复核快照。创建修订版时绑定该基线，检查 T01 恢复通过、T02 保持通过。
+- 普通 ZIP 需保留源码才能定位并校验单行修订。请导入已有的脱敏审计记录。系统不会运行上传代码或自动改写原文件。手工流程无需模型。
+
+[v0.7 审计证据与复核](docs/项目文档/14-审计证据与复核.md) · [v0.8 整改与版本复测](docs/项目文档/15-整改与版本复测.md)
 
 [版本记录与升级说明](docs/版本记录.md) · [v0.4–v0.5 开发与升级](docs/项目文档/12-项目权限与独立执行器.md) · [验收进度](docs/项目文档/09-测试与验收.md)
+
+## 修改工作流
+
+[整图编排](backend/workflows/graph.py) · [独立节点](backend/workflows/nodes) · [统一配置](backend/workflows/workflow.toml) · [修改指南](docs/项目文档/13-LangGraph工作流.md)
+
+默认使用 LangGraph，不需要模型密钥。旧环境先停止服务、备份数据库并运行 `.\scripts\start.ps1 -Setup`。
 
 ## 克隆后的第一次启动
 
@@ -36,7 +51,7 @@ uv run --no-project --offline python -m backend.launch
 
 ## 镜像与运行监控
 
-本轮新增 psutil 和 packaging，旧环境先执行 `.\scripts\start.ps1 -Setup`。镜像匹配、指标口径与真实故障演练命令见[运行与恢复记录](docs/项目文档/12-项目权限与独立执行器.md)。
+运行监控使用 psutil 和 packaging，旧环境先执行 `.\scripts\start.ps1 -Setup`。镜像匹配、指标口径与真实故障演练命令见[运行与恢复记录](docs/项目文档/12-项目权限与独立执行器.md)。
 
 ## 开发与测试
 

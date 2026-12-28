@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from backend.db import audit, db, event, transaction, transition
-from backend.services.demo import sample
+from backend.services.demo import CHECK, sample
 from backend.services.runtimes import catalog
 from backend.services.source import inspect, revision
 from backend.workflows.config import load
@@ -63,6 +63,7 @@ def enqueue(pid, user, key, fingerprint, vid=None, source=None):
             {
                 "timeout": c.execute("SELECT timeout FROM settings WHERE id=1").fetchone()[0],
                 "ruleset": "0.5",
+                "suite_digest": hashlib.sha256(CHECK.encode()).hexdigest(),
                 "workflow": workflow,
                 "runtimes": catalog(),
             }
@@ -157,7 +158,7 @@ def history(user=Depends(current)):
     """列出最近五十次任务的概览。"""
     with closing(db()) as c:
         rows = c.execute(
-            "SELECT r.id,r.name,r.status,r.created,r.summary,r.checks,p.name project FROM runs r JOIN revisions v ON v.id=r.revision_id JOIN projects p ON p.id=v.pid JOIN members m ON m.pid=p.id WHERE m.uid=? ORDER BY r.rowid DESC LIMIT 50",
+            "SELECT r.id,r.name,r.status,r.created,r.summary,r.checks,p.name project,v.pid FROM runs r JOIN revisions v ON v.id=r.revision_id JOIN projects p ON p.id=v.pid JOIN members m ON m.pid=p.id WHERE m.uid=? ORDER BY r.rowid DESC LIMIT 50",
             (user["id"],),
         )
         return [overview(row) for row in rows]

@@ -111,7 +111,7 @@ class Tests(unittest.TestCase):
 
     def test_api(self):
         """检查接口版本和请求边界。"""
-        self.assertEqual(self.client.get("/openapi.json").json()["info"]["version"], "0.6.0")
+        self.assertEqual(self.client.get("/openapi.json").json()["info"]["version"], "0.8.0")
         self.assertEqual(self.client.get(self.url + "/missing").status_code, 404)
         self.assertEqual(
             self.client.post(
@@ -180,6 +180,27 @@ class Tests(unittest.TestCase):
         """双账号核对项目授权、撤权、会话失效与下载。"""
         create_user("dev", self.pw, "developer")
         path = self.create(mode="multi")
+        fpath = path + "/findings"
+        self.client.post(
+            fpath,
+            json={
+                "commit": True,
+                "records": [
+                    dict(
+                        schema_version=1,
+                        revision_digest=self.client.get(path).json()["summary"]["digest"],
+                        external_key="sample",
+                        path="api/pyproject.toml",
+                        line=1,
+                        category="note",
+                        origin="test",
+                        attachment="example",
+                    )
+                ],
+            },
+        ).raise_for_status()
+        fid = self.client.get(fpath).json()["items"][0]["id"]
+        route = fpath + "/" + fid
         member = "/api/v1/projects/" + self.uid + "/members/dev"
         with TestClient(app.app, base_url="http://localhost") as other:
             self.assertEqual(other.get(path).status_code, 401)
@@ -193,7 +214,17 @@ class Tests(unittest.TestCase):
             self.client.put(member, json={"role": "developer"})
             self.assertEqual(other.get(path).status_code, 200)
             self.assertEqual(other.post(path + "/stop").status_code, 403)
+            self.assertEqual(other.get(route + "/attachment").status_code, 200)
+            self.assertEqual(
+                other.post(
+                    route + "/reviews",
+                    json={"version": 0, "decision": "disputed", "reason": "check"},
+                ).status_code,
+                403,
+            )
             self.client.put(member, json={"role": "remove"})
+            for end in ("/attachment", "/snippet"):
+                self.assertEqual(other.get(route + end).status_code, 404)
             self.assertEqual(other.get(path).status_code, 404)
             other.delete("/api/v1/sessions/current")
             self.assertEqual(other.get("/api/v1/me").status_code, 401)
@@ -419,3 +450,153 @@ class Tests(unittest.TestCase):
                 ).fetchone()[0],
                 2,
             )
+
+    def test_review_flow(self):
+        """核对导入、跨文件定位、复核并发、脱敏、历史和人工差异。"""
+
+        data = archive({"中文.py": "# 示例\r\ncount=1\r\n", "b.py": "token=secret"})
+        rid = self.client.post(
+            self.url + "?mode=zip&name=sample&keep=true", content=data
+        ).json()["id"]
+        worker.once()
+        path = self.url + "/" + rid
+        url = path + "/findings"
+        digest = self.client.get(path).json()["summary"]["digest"]
+        record = dict(
+            schema_version=1,
+            revision_digest=digest,
+            external_key="F1",
+            origin="review",
+            category="test",
+            path="中文.py",
+            line=2,
+            trace=[{"path": "b.py", "line": 1}],
+            expected="ok",
+            observed="ok",
+            attachment="token=abc",
+        )
+        batch = dict(
+            records=[
+                record,
+                record,
+                dict(record, path="../a"),
+                dict(record, line=99),
+                dict(record, revision_digest="1" * 64),
+            ]
+        )
+        result = self.client.post(url, json=batch).json()
+        self.assertIn("重复", result[1])
+        self.assertIn("字段错误", result[2])
+        self.assertIn("行号", result[3])
+        self.assertIn("摘要", result[4])
+        self.assertFalse(self.client.get(url).json()["items"])
+        for _ in range(2):
+            self.client.post(url, json=dict(batch, commit=True)).raise_for_status()
+        items = self.client.get(url).json()["items"]
+        self.assertEqual(len(items), 1)
+        finding = url + "/" + items[0]["id"]
+        self.assertNotIn("abc", self.client.get(finding + "/attachment").text)
+        self.assertNotIn("secret", self.client.get(finding + "/snippet?step=1").text)
+        review = dict(version=0, decision="verified", reason="matched")
+        self.client.post(finding + "/reviews", json=review).raise_for_status()
+        self.assertEqual(self.client.post(finding + "/reviews", json=review).status_code, 409)
+        self.client.post(path + "/snapshots").raise_for_status()
+        before = self.client.get(path + "/report?snapshot=1").content
+        self.assertIn(b"Verified", before)
+        self.client.post(
+            finding + "/reviews", json=dict(review, version=1, decision="false_positive")
+        ).raise_for_status()
+        self.assertEqual(self.client.get(url).json()["excluded"], 1)
+        self.assertEqual(self.client.get(path + "/report?snapshot=1").content, before)
+        edit = dict(original="count=1", replacement="count=2")
+        self.assertEqual(
+            self.client.post(finding + "/patches", json=dict(edit, original="old")).status_code,
+            409,
+        )
+        result = self.client.post(finding + "/patches", json=edit)
+        self.assertEqual(result.status_code, 200, result.text)
+        patch_url = finding + "/patches/" + result.json()["id"]
+        self.assertIn("+count=2", self.client.get(patch_url).text)
+        self.assertEqual(
+            self.client.post(
+                patch_url + "/decisions", json=dict(decision="adopted", reason="ok")
+            ).status_code,
+            409,
+        )
+        with patch.dict(os.environ, {"CHENGMING_MODEL": ""}):
+            self.assertEqual(
+                self.client.post(finding + "/patches", json=dict(edit, model=True)).status_code,
+                503,
+            )
+
+    def test_external_only(self):
+        """无源码时只保留外部引用，禁止读取和改写。"""
+        path = self.create(archive({"a.py": "x"}))
+        record = dict(
+            schema_version=1,
+            revision_digest=self.client.get(path).json()["summary"]["digest"],
+            external_key="A",
+            origin="external",
+            category="test",
+            path="a.py",
+            line=1,
+        )
+        url = path + "/findings"
+        self.client.post(url, json=dict(records=[record], commit=True)).raise_for_status()
+        f = self.client.get(url).json()["items"][0]
+        self.assertFalse(f["located"])
+        self.assertEqual(self.client.get(url + "/" + f["id"] + "/snippet").status_code, 409)
+
+    @unittest.skipUnless(os.getenv("TEST_DOCKER"), "需要 Docker")
+    def test_patch_and_retest(self):
+        """验证真实样例的修订差异、采纳和版本对照。"""
+        v1 = self.create(mode="v1")
+        v2 = self.create(mode="v2")
+        digest = self.client.get(v1).json()["summary"]["digest"]
+        record = dict(
+            schema_version=1,
+            revision_digest=digest,
+            external_key="F01",
+            origin="demo",
+            category="字段",
+            path="fields.json",
+            line=1,
+        )
+        self.client.post(
+            v1 + "/findings", json=dict(records=[record], commit=True)
+        ).raise_for_status()
+        fid = self.client.get(v1 + "/findings").json()["items"][0]["id"]
+        path = v1 + "/findings/" + fid + "/patches"
+        result = self.client.post(
+            path,
+            json=dict(
+                original='["display_name", "internal_label"]', replacement='["display_name"]'
+            ),
+        )
+        self.assertEqual(result.status_code, 200, result.text)
+        self.client.post(
+            path + "/" + result.json()["id"] + "/decisions",
+            json=dict(decision="adopted", reason="ok"),
+        ).raise_for_status()
+        comparison = self.client.put(v2 + "/comparison/" + v1.split("/")[-1]).json()
+        self.assertTrue(comparison["comparable"])
+        self.assertEqual(comparison["items"][0]["status"], "恢复通过")
+
+    def test_model_limits(self):
+        """模型超时或响应引入额外字段时拒绝结果。"""
+        from fastapi import HTTPException
+
+        from backend.services.patching import suggest
+
+        with (
+            patch.dict(os.environ, {"CHENGMING_MODEL": "test"}),
+            patch("backend.services.patching.http.client.HTTPConnection") as model,
+        ):
+            conn = model.return_value
+            conn.getresponse.return_value.status = 200
+            conn.getresponse.return_value.read.return_value = b'{"response":"{}"}'
+            with self.assertRaises(HTTPException):
+                suggest("x", "replace")
+            conn.request.side_effect = TimeoutError()
+            with self.assertRaises(HTTPException):
+                suggest("x", "replace")

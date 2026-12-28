@@ -1,0 +1,23 @@
+# 保存后仅影响新建任务，无需重启 API。修改 Python 文件后需要重启。
+# langgraph 使用图调度；sequential 采用相同节点顺序执行，方便对照。
+engine = "langgraph"
+# 关闭后即使选择内置样例也不会启动容器。
+enable_regression = true
+# 关闭后不访问本地 Docker 镜像目录，不影响内置回归开关。
+match_images = true
+# 仅针对无外部副作用的节点发生临时 I/O 错误时重试。
+retries = 1
+# 中断后最多接管次数。0 表示不恢复。
+resume_limit = 1
+# 是否附带本地确定性说明，无需模型密钥。
+explanations = true
+
+# 等号左边是稳定标识，请只修改右侧显示文字。
+[labels]
+inventory = "读取版本清单"
+profile = "匹配运行环境"
+baseline = "核对基线记录"
+regression = "固定字段回归"
+skip = "记录跳过原因"
+collect = "归集检查依据"
+report = "冻结报告数据"
