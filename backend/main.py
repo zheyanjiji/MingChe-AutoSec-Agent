@@ -7,7 +7,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from .api import auth, projects, reports, runs, settings
 from .db import ROOT, startup
 
-app = FastAPI(title="澄明 · 工程评估", version="0.5.0", lifespan=startup)
+app = FastAPI(title="澄明 · 工程评估", version="0.6.0", lifespan=startup)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 for module in (runs, settings, reports, auth, projects):
     app.include_router(module.router)

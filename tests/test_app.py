@@ -111,7 +111,7 @@ class Tests(unittest.TestCase):
 
     def test_api(self):
         """检查接口版本和请求边界。"""
-        self.assertEqual(self.client.get("/openapi.json").json()["info"]["version"], "0.5.0")
+        self.assertEqual(self.client.get("/openapi.json").json()["info"]["version"], "0.6.0")
         self.assertEqual(self.client.get(self.url + "/missing").status_code, 404)
         self.assertEqual(
             self.client.post(
@@ -327,3 +327,95 @@ class Tests(unittest.TestCase):
         self.assertEqual(
             self.client.get(self.create(mode="multi")).json()["status"], "completed"
         )
+
+    def test_graph_resume(self):
+        """模拟清单与环境节点提交后进程消失，恢复时不重写旧节点。"""
+        from backend.workflows import graph
+        from backend.workflows.state import Context
+
+        rid = self.client.post(self.url + "?mode=multi").json()["id"]
+        row, token, name = worker.claim()
+        import json
+
+        ctx = Context(row, token, name, json.loads(row["config"]), lambda: None, None)
+        flow = graph.build_graph(ctx)
+        initial = {
+            "run_id": rid,
+            "revision_id": row["revision_id"],
+            "perform_regression": False,
+            "ruleset": "0.5",
+            "outputs": [],
+        }
+        flow.invoke(initial, interrupt_before=["baseline"])
+        with database.transaction(True) as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM workflow_steps").fetchone()[0], 2)
+            c.execute("UPDATE runs SET lease=0")
+        with patch("backend.workflows.nodes.profile.run", side_effect=AssertionError):
+            worker.once()
+        result = self.client.get(self.url + "/" + rid).json()
+        self.assertEqual((result["status"], result["resumes"]), ("completed", 1))
+        with database.transaction() as c:
+            self.assertEqual(
+                c.execute("SELECT COUNT(*) FROM workflow_steps WHERE status='done'").fetchone()[
+                    0
+                ],
+                6,
+            )
+            self.assertEqual(
+                c.execute("SELECT COUNT(*) FROM events WHERE stage='node.start'").fetchone()[0],
+                6,
+            )
+
+    def test_workflow_options(self):
+        """加载临时 TOML，验证已排队任务不受后续编辑影响。"""
+        from backend.workflows import config
+
+        path = database.DB.parent / "workflow.toml"
+        text = config.FILE.read_text(encoding="utf8")
+        with patch.object(config, "FILE", path):
+            path.write_text(
+                text.replace('engine = "langgraph"', 'engine = "sequential"').replace(
+                    "enable_regression = true", "enable_regression = false"
+                ),
+                encoding="utf8",
+            )
+            rid = self.client.post(self.url + "?mode=v1").json()["id"]
+            path.write_text("engine=1", encoding="utf8")
+            self.assertEqual(self.client.post(self.url + "?mode=multi").status_code, 503)
+            with patch("backend.worker.regression") as fn:
+                worker.once()
+                fn.assert_not_called()
+            result = self.client.get(self.url + "/" + rid).json()
+            self.assertEqual(result["status"], "completed")
+            self.assertIn("关闭", result["summary"]["skipped"])
+            path.write_text(
+                text.replace('engine = "langgraph"', 'engine = "sequential"'), encoding="utf8"
+            )
+            old = self.client.get(self.create(mode="multi")).json()
+            path.write_text(text, encoding="utf8")
+            new = self.client.get(self.create(mode="multi")).json()
+            self.assertEqual(old["summary"], new["summary"])
+
+    def test_workflow_retry(self):
+        """只读节点暂时出错可以重试，节点输出仍只落库一次。"""
+        from backend.workflows.nodes import baseline
+
+        action = baseline.run
+
+        def flaky(ctx):
+            """首次报错后恢复。"""
+            if not hasattr(flaky, "seen"):
+                flaky.seen = True
+                raise OSError()
+            return action(ctx)
+
+        with patch.object(baseline, "run", flaky):
+            path = self.create(mode="multi")
+        self.assertEqual(self.client.get(path).json()["status"], "completed")
+        with database.transaction() as c:
+            self.assertEqual(
+                c.execute(
+                    "SELECT attempt FROM workflow_steps WHERE node='baseline'"
+                ).fetchone()[0],
+                2,
+            )

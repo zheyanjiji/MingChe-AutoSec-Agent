@@ -7,7 +7,10 @@ import uuid
 from backend.db import event, migrate, transaction, transition
 from backend.services.monitor import monitor
 from backend.services.runner import cleanup, regression
-from backend.services.runtimes import catalog, local_images, match
+from backend.workflows.config import load
+from backend.workflows.execution import resumable
+from backend.workflows.graph import execute
+from backend.workflows.state import Context
 
 
 class Cancelled(Exception):
@@ -23,6 +26,18 @@ def claim():
             if row["status"] == "running" and row["lease"] > time.time():
                 return
             clean = cleanup(row["container"])
+            if row["status"] == "running" and clean and resumable(c, row):
+                token = uuid.uuid4().hex
+                c.execute(
+                    "UPDATE runs SET worker=?,lease=?,resumes=resumes+1,version=version+1 WHERE id=?",
+                    (token, time.time() + 45, row["id"]),
+                )
+                event(c, row["id"], "resume", "已接管任务，复用已提交的节点结果")
+                work = c.execute(
+                    "SELECT r.*,v.source,v.snapshot FROM runs r JOIN revisions v ON v.id=r.revision_id WHERE r.id=?",
+                    (row["id"],),
+                ).fetchone()
+                return work, token, row["container"]
             if row["status"] == "running":
                 transition(
                     c,
@@ -40,7 +55,8 @@ def claim():
         if not row:
             return
         token = uuid.uuid4().hex
-        name = "cm-" + token if row["source"] in ("v1", "v2") else None
+        enabled = json.loads(row["config"]).get("workflow", {}).get("enable_regression", True)
+        name = "cm-" + token if enabled and row["source"] in ("v1", "v2") else None
         transition(c, row, "running", "inventory", "载入版本清单")
         c.execute(
             "UPDATE runs SET worker=?,lease=?,container=? WHERE id=?",
@@ -80,23 +96,12 @@ def once():
     checks = None
     summary = None
     try:
-        data = json.loads(row["snapshot"])
-        if "invalid" in data:
-            raise ValueError()
-        summary = data
         config = json.loads(row["config"])
-        seconds = config["timeout"]
-        pulse()
-        summary["matches"] = match(
-            data["manifests"],
-            config.get("runtimes") or catalog(),
-            local_images() if data["manifests"] else None,
-        )
-        summary.update(source=row["source"], timeout=seconds if name else None)
-        pulse("profile", f"识别到 {data['files']} 个文件")
-        pulse("check", "固定回归" if name else "基线核对，未执行上传代码")
-        if name:
-            checks = regression(row["source"], seconds, name, pulse)
+        if "workflow" not in config:
+            config["workflow"] = load()
+            config["workflow"]["engine"] = "sequential"
+        pulse("engine", "执行器 · " + config["workflow"]["engine"])
+        summary, checks = execute(Context(row, token, name, config, pulse, regression))
         status, message = "completed", "报告数据已冻结"
     except Cancelled:
         status, message = "stopped", "已停止"

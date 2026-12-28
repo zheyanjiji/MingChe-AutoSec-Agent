@@ -38,6 +38,8 @@ def verify(url, password):
         expect(page.get_by_text("资源监控", exact=True)).to_be_visible()
         expect(page.get_by_text("运行时镜像匹配", exact=True)).to_be_visible()
         expect(page.get_by_text("Worker · 任务末次采样")).to_be_visible()
+        expect(page.locator("#log")).to_contain_text("langgraph")
+        expect(page.locator("#log")).to_contain_text("ms")
         page.get_by_text("只看待复核").click()
         expect(page.locator("#facts .rule")).to_have_count(4)
         page.get_by_text("预览报告").click()

@@ -31,7 +31,7 @@ def settings(user=Depends(current)):
         timeout=timeout(),
         image=IMAGE,
         limit=LIMIT,
-        version="v0.5",
+        version="v0.6",
         repositories=repositories(),
     )
 

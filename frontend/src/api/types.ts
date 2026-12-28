@@ -38,6 +38,8 @@ export interface Detail extends Task {
   checks: Record<string, boolean> | null;
   summary: null | {
     files: number;
+    workflow?: { pending: number; notes: Record<string, string> };
+    skipped?: string;
     digest: string;
     manifests: Manifest[];
     matches?: {

@@ -77,7 +77,15 @@ async function stop() {
       </div>
     </div>
     <section v-if="!report" class="panel">
-      <h2>执行进度</h2>
+      <div class="row">
+        <h2>执行进度</h2>
+        <span class="chip" v-if="entries.some((e) => e.stage === 'engine')">{{
+          entries.find((e) => e.stage === "engine")?.message
+        }}</span>
+      </div>
+      <p v-if="entries.some((e) => e.stage === 'resume')">
+        已从保存的节点结果恢复
+      </p>
       <div class="steps">
         <span
           v-for="(stage, i) in stages"
@@ -126,6 +134,11 @@ async function stop() {
           {{ m.status }} · {{ m.image ?? "—" }}<small>{{ m.image_id }}</small>
         </div>
       </div>
+    </section>
+    <section class="panel" v-if="summary?.workflow">
+      <h2>工作流摘要 · {{ summary.workflow.pending }} 项待复核</h2>
+      <small v-if="summary.skipped">{{ summary.skipped }}</small>
+      <p v-for="(note, key) in summary.workflow.notes" :key="key">{{ note }}</p>
     </section>
     <div v-if="summary" id="facts">
       <section class="panel">

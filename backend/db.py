@@ -33,9 +33,9 @@ def migrate():
     existing = DB.exists() and DB.stat().st_size > 0
     with closing(db()) as c:
         version = c.execute("PRAGMA user_version").fetchone()[0]
-        if version > 5:
+        if version > 6:
             raise RuntimeError("数据库版本高于当前程序")
-        if version == 5:
+        if version == 6:
             return
         if existing:
             with closing(

@@ -110,7 +110,7 @@ onMounted(() => connect());
       </nav>
       <footer>
         <a href="/docs" target="_blank"><BookOpen :size="16" /> API 文档</a
-        ><span>v0.5 · 本地工作区</span>
+        ><span>v0.6 · 本地工作区</span>
       </footer>
     </aside>
     <main>

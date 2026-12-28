@@ -16,6 +16,7 @@ from backend.db import audit, db, event, transaction, transition
 from backend.services.demo import sample
 from backend.services.runtimes import catalog
 from backend.services.source import inspect, revision
+from backend.workflows.config import load
 
 from .auth import access, current
 from .projects import read_zip
@@ -54,10 +55,15 @@ def enqueue(pid, user, key, fingerprint, vid=None, source=None):
                 raise HTTPException(404, "没有可用快照")
             name = c.execute("SELECT name FROM projects WHERE id=?", (pid,)).fetchone()[0]
         rid = str(uuid.uuid4())
+        try:
+            workflow = load()
+        except (ValueError, OSError) as exc:
+            raise HTTPException(503, "请检查 backend/workflows/workflow.toml 配置") from exc
         config = json.dumps(
             {
                 "timeout": c.execute("SELECT timeout FROM settings WHERE id=1").fetchone()[0],
                 "ruleset": "0.5",
+                "workflow": workflow,
                 "runtimes": catalog(),
             }
         )
