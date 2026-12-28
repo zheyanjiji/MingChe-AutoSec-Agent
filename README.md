@@ -4,6 +4,8 @@
 
 用于学习多技术栈工程接入、依赖管理检查、实时任务和报告导出。默认在本机单用户环境运行。无需模型密钥，ZIP 和多栈示例无需 Docker。仅内置合成字段回归使用 Docker。未实现 LangGraph、通用漏洞扫描、攻击推演或多用户权限管理，请勿对公网开放。
 
+[版本记录与升级说明](docs/版本记录.md) · [v0.3 接口与模块](docs/项目文档/11-v0.3前端及接口功能实现.md) · [验收进度](docs/项目文档/09-测试与验收.md)
+
 ## 克隆后的第一次启动
 
 准备 Python 3.12、uv、Node.js 22.12+ 和 npm。克隆仓库后进入含 README 的目录。Windows PowerShell 执行
@@ -12,7 +14,7 @@
 .\scripts\start.ps1 -Setup
 ```
 
-之后用 ` .\scripts\start.ps1 ` 启动。如已修改前端，追加 `-Build`。若本机不运行 PowerShell 脚本，可直接按以下步骤执行。以下命令也适用于 macOS 和 Linux。
+之后用 `.\scripts\start.ps1` 启动。如已修改前端，追加 `-Build`。若本机不运行 PowerShell 脚本，可直接按以下步骤执行。以下命令也适用于 macOS 和 Linux。
 
 ```sh
 uv venv --python 3.12
@@ -47,6 +49,16 @@ $env:TEST_DOCKER='1'
 ```
 
 ## Git 复用
+
+当前代码标签为 `v0.3`（提交 `e78af1e`）。如收到离线包，可在包所在目录执行以下命令。不需要配置远端仓库。
+
+```sh
+git clone Chengming-v0.3.bundle Chengming
+cd Chengming
+git describe --tags --always
+```
+
+进入项目后按照上方首次启动步骤安装。Git 用于分发平台源码，当前评估入口支持 ZIP 和内置样例。
 
 版本库保留源码、中文注释、测试、脚本、文档、Python 依赖清单和 npm 锁文件。不要提交 .venv、node_modules、dist、数据库、上传包、凭据和缓存。静态资源由克隆者构建。仓库没有附带个人账号或模型密钥。
 
