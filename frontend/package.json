@@ -1,0 +1,22 @@
+{
+  "name": "chengming-ui",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vue-tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "lucide-vue-next": "^0.468.0",
+    "vue": "^3.5.13",
+    "vue-router": "^4.5.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.0",
+    "prettier": "^3.10.3",
+    "typescript": "~5.8.3",
+    "vite": "^7.3.0",
+    "vue-tsc": "^3.1.0"
+  }
+}

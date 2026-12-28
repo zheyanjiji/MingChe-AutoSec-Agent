@@ -1,0 +1,17 @@
+.venv/
+.uv-cache/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.local/
+*.db
+*.db-*
+*.log
+.env
+.env.*
+!.env.example
+node_modules/
+dist/
+.vscode/
+.idea/
+.DS_Store

@@ -1,0 +1,53 @@
+# 澄明 · 自动化安全评估系统
+
+**v0.3 前端及接口功能实现**　Vue 3 + TypeScript · FastAPI · SQLite · SSE
+
+用于学习多技术栈工程接入、依赖管理检查、实时任务和报告导出。默认在本机单用户环境运行。无需模型密钥，ZIP 和多栈示例无需 Docker。仅内置合成字段回归使用 Docker。未实现 LangGraph、通用漏洞扫描、攻击推演或多用户权限管理，请勿对公网开放。
+
+## 克隆后的第一次启动
+
+准备 Python 3.12、uv、Node.js 22.12+ 和 npm。克隆仓库后进入含 README 的目录。Windows PowerShell 执行
+
+```powershell
+.\scripts\start.ps1 -Setup
+```
+
+之后用 ` .\scripts\start.ps1 ` 启动。如已修改前端，追加 `-Build`。若本机不运行 PowerShell 脚本，可直接按以下步骤执行。以下命令也适用于 macOS 和 Linux。
+
+```sh
+uv venv --python 3.12
+uv pip install -r requirements.txt
+npm --prefix frontend ci
+npm --prefix frontend run build
+uv run --no-project --offline python -m uvicorn backend.main:app --host 127.0.0.1 --port 8000
+```
+
+打开 [工作台](http://127.0.0.1:8000/) 和 [交互式接口文档](http://127.0.0.1:8000/docs)。按 Ctrl+C 停止。首次安装需能访问依赖仓库。请保持单进程运行。
+
+1. 点击「运行多栈示例」，或在「新建评估」选择「多栈示例」。预期显示五种技术栈、十条检查、四项待复核。
+2. 在工作台勾选「只看待复核」，查看依据文件与建议。预览报告，下载 Markdown、HTML，或在打印窗口保存 PDF。
+3. 回到概览，上传自己的 ZIP。系统在内存中解析清单，不执行上传的源码。缺少约束或配套文件只是复核提示，不等同于确认漏洞。
+4. 可选体验「回归基线」「修订版」。需要 Docker Linux 容器服务并预先准备 `python:3.12-alpine` 镜像。未安装时可跳过。
+
+## 开发与测试
+
+- 后端入口 [backend/main.py](backend/main.py)，任务接口 [runs.py](backend/api/runs.py)，执行服务 [runner.py](backend/services/runner.py)。
+- 前端入口 [main.ts](frontend/src/main.ts)，页面 [views](frontend/src/views)，接口 [api](frontend/src/api)，事件订阅 [useRun.ts](frontend/src/composables/useRun.ts)。
+- 开发时保持后端运行，另开终端执行 `npm --prefix frontend run dev`，访问 Vite 打印的网址。/api 代理到 8000 端口。
+- 数据库默认位于 .local/runs.db，可通过 CHENGMING_DB 指定文件。SQLite 自动建表。无需导入 SQL 或配置远程服务。
+
+```powershell
+uv pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\ruff.exe check backend tests app.py
+# 可选，运行前确认 Docker 镜像与 Edge 可用
+$env:TEST_DOCKER='1'
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m tests.browser_check
+```
+
+## Git 复用
+
+版本库保留源码、中文注释、测试、脚本、文档、Python 依赖清单和 npm 锁文件。不要提交 .venv、node_modules、dist、数据库、上传包、凭据和缓存。静态资源由克隆者构建。仓库没有附带个人账号或模型密钥。
+
+[当前接口与模块说明](docs/项目文档/11-v0.3前端及接口功能实现.md) · [项目计划](docs/项目文档/00-工程化项目计划书.md) · [原始需求](docs/需求.md)
